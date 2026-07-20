@@ -1,0 +1,1210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Claude Black</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  html, body {
+    background: #d6d0c6;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    font-family: 'Manrope', 'Helvetica Neue', -apple-system, sans-serif;
+    cursor: grab;
+  }
+  body.dragging { cursor: grabbing; }
+
+  canvas#c { display: block; width: 100% !important; height: 100% !important; }
+
+  .title {
+    position: fixed;
+    top: 34px;
+    left: 50%;
+    transform: translateX(-50%);
+    color: rgba(60,52,42,0);
+    font-size: 11px;
+    letter-spacing: 0.42em;
+    font-weight: 500;
+    user-select: none;
+    pointer-events: none;
+    transition: color 2.2s ease;
+    white-space: nowrap;
+  }
+  .title.on { color: rgba(60,52,42,0.45); }
+
+  .hint {
+    position: fixed;
+    bottom: 26px;
+    left: 50%;
+    transform: translateX(-50%);
+    color: rgba(60,52,42,0);
+    font-size: 10px;
+    letter-spacing: 0.16em;
+    font-weight: 500;
+    user-select: none;
+    pointer-events: none;
+    transition: color 1.6s ease;
+    text-transform: lowercase;
+  }
+  .hint.on { color: rgba(60,52,42,0.32); }
+  .hint.off { color: rgba(60,52,42,0); }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="title" id="title">CLAUDE&nbsp;&nbsp;BLACK</div>
+<div class="hint" id="hint">drag — rotate &nbsp;·&nbsp; double-click — flip &nbsp;·&nbsp; scroll — zoom</div>
+
+<script type="importmap">
+{ "imports": { "three": "https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.module.js" } }
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+
+/* ════════════════════════════════════════════════════════════════════
+   CLAUDE STARBURST — official mark geometry (16×16 viewBox)
+   ════════════════════════════════════════════════════════════════════ */
+const CLAUDE_PATH = "m3.127 10.604 3.135-1.76.053-.153-.053-.085H6.11l-.525-.032-1.791-.048-1.554-.065-1.505-.08-.38-.081L0 7.832l.036-.234.32-.214.455.04 1.009.069 1.513.105 1.097.064 1.626.17h.259l.036-.105-.089-.065-.068-.064-1.566-1.062-1.695-1.121-.887-.646-.48-.327-.243-.306-.104-.67.435-.48.585.04.15.04.593.456 1.267.981 1.654 1.218.242.202.097-.068.012-.049-.109-.181-.9-1.626-.96-1.655-.428-.686-.113-.411a2 2 0 0 1-.068-.484l.496-.674L4.446 0l.662.089.279.242.411.94.666 1.48 1.033 2.014.302.597.162.553.06.17h.105v-.097l.085-1.134.157-1.392.154-1.792.052-.504.25-.605.497-.327.387.186.319.456-.045.294-.19 1.23-.37 1.93-.243 1.29h.142l.161-.16.654-.868 1.097-1.372.484-.545.565-.601.363-.287h.686l.505.751-.226.775-.707.895-.585.759-.839 1.13-.524.904.048.072.125-.012 1.897-.403 1.024-.186 1.223-.21.553.258.06.263-.218.536-1.307.323-1.533.307-2.284.54-.028.02.032.04 1.029.098.44.024h1.077l2.005.15.525.346.315.424-.053.323-.807.411-3.631-.863-.872-.218h-.12v.073l.726.71 1.331 1.202 1.667 1.55.084.383-.214.302-.226-.032-1.464-1.101-.565-.497-1.28-1.077h-.084v.113l.295.432 1.557 2.34.08.718-.112.234-.404.141-.444-.08-.911-1.28-.94-1.44-.759-1.291-.093.053-.448 4.821-.21.246-.484.186-.403-.307-.214-.496.214-.98.258-1.28.21-1.016.19-1.263.112-.42-.008-.028-.092.012-.953 1.307-1.448 1.957-1.146 1.227-.274.109-.477-.247.045-.44.266-.39 1.586-2.018.956-1.25.617-.723-.004-.105h-.036l-4.212 2.736-.75.096-.324-.302.04-.496.154-.162 1.267-.871z";
+const claudePath2D = new Path2D(CLAUDE_PATH);
+
+function drawClaude(ctx, x, y, size, fill, rotDeg = 0) {
+  ctx.save();
+  ctx.translate(x + size / 2, y + size / 2);
+  ctx.rotate(rotDeg * Math.PI / 180);
+  ctx.translate(-size / 2, -size / 2);
+  ctx.scale(size / 16, size / 16);
+  ctx.fillStyle = fill;
+  ctx.fill(claudePath2D);
+  ctx.restore();
+}
+
+/* ════════════════════════════════════════════════════════════════════
+   RENDERER
+   ════════════════════════════════════════════════════════════════════ */
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: 'high-performance' });
+const DPR = Math.min(window.devicePixelRatio, 2);
+renderer.setPixelRatio(DPR);
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.physicallyCorrectLights = true;
+renderer.outputEncoding = THREE.sRGBEncoding;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.02;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(35, window.innerWidth / window.innerHeight, 0.01, 100);
+camera.position.set(0, 0, 5.3);
+
+/* ════════════════════════════════════════════════════════════════════
+   BACKDROP
+   ════════════════════════════════════════════════════════════════════ */
+function makeBackdropTexture() {
+  const cv = document.createElement('canvas');
+  cv.width = 1024; cv.height = 1024;
+  const ctx = cv.getContext('2d');
+
+  // antique white base — warm off-white, not pure
+  ctx.fillStyle = '#e8e4dc';
+  ctx.fillRect(0, 0, 1024, 1024);
+
+  // marble veining — multiple passes, subtle
+  function vein(x0, y0, x1, y1, color, width, wobble) {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.globalAlpha = 0.18;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    const steps = 18;
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      const mx = x0 + (x1 - x0) * t + (Math.random() - 0.5) * wobble;
+      const my = y0 + (y1 - y0) * t + (Math.random() - 0.5) * wobble * 0.4;
+      ctx.lineTo(mx, my);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  ctx.filter = 'blur(1.4px)';
+  vein(120, 0,   280, 1024, '#b8b0a2', 2.2, 90);
+  vein(480, 0,   520, 1024, '#c4bdb4', 1.4, 70);
+  vein(700, 0,   620, 1024, '#b2aa9e', 1.0, 60);
+  vein(200, 0,   150, 600,  '#ccc5bc', 0.8, 50);
+  vein(820, 200, 780, 900,  '#bab2a8', 0.7, 45);
+  vein(60,  400, 200, 1024, '#c8c0b6', 1.6, 80);
+  vein(560, 0,   700, 800,  '#b6afa6', 0.9, 55);
+  ctx.filter = 'none';
+
+  // subtle warm gradient — studio floor catches more light at center
+  const g = ctx.createRadialGradient(420, 380, 0, 420, 380, 700);
+  g.addColorStop(0,   'rgba(255,252,246,0.55)');
+  g.addColorStop(0.5, 'rgba(240,236,228,0.20)');
+  g.addColorStop(1,   'rgba(190,184,172,0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 1024, 1024);
+
+  // top-right shadow — the dark corner from the reference, now warm
+  const shadow = ctx.createRadialGradient(1080, -60, 0, 1080, -60, 820);
+  shadow.addColorStop(0,    'rgba(60,50,38,0.72)');
+  shadow.addColorStop(0.5,  'rgba(50,42,32,0.35)');
+  shadow.addColorStop(1,    'rgba(0,0,0,0)');
+  ctx.fillStyle = shadow;
+  ctx.fillRect(0, 0, 1024, 1024);
+
+  // bottom-left falloff — cool shadow
+  const bl = ctx.createRadialGradient(-80, 1080, 0, -80, 1080, 680);
+  bl.addColorStop(0, 'rgba(40,38,34,0.55)');
+  bl.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = bl;
+  ctx.fillRect(0, 0, 1024, 1024);
+
+  // fine marble texture — micro noise over the stone
+  const img = ctx.getImageData(0, 0, 1024, 1024);
+  const d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const n = (Math.random() - 0.5) * 5;
+    d[i] = Math.max(0, Math.min(255, d[i] + n));
+    d[i+1] = Math.max(0, Math.min(255, d[i+1] + n * 0.9));
+    d[i+2] = Math.max(0, Math.min(255, d[i+2] + n * 0.7));
+  }
+  ctx.putImageData(img, 0, 0);
+
+  const tex = new THREE.CanvasTexture(cv);
+  tex.encoding = THREE.sRGBEncoding;
+  return tex;
+}
+
+const backdrop = new THREE.Mesh(
+  new THREE.PlaneGeometry(46, 46),
+  new THREE.MeshBasicMaterial({ map: makeBackdropTexture() })
+);
+backdrop.position.z = -10;
+scene.add(backdrop);
+
+/* ════════════════════════════════════════════════════════════════════
+   ENVIRONMENT — high contrast studio
+   ════════════════════════════════════════════════════════════════════ */
+function softEllipse(ctx, x, y, rx, ry, color, alpha) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(rx, ry);
+  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+  g.addColorStop(0, color.replace('A', alpha.toFixed(3)));
+  g.addColorStop(0.55, color.replace('A', (alpha * 0.4).toFixed(3)));
+  g.addColorStop(1, color.replace('A', '0'));
+  ctx.fillStyle = g;
+  ctx.fillRect(-1, -1, 2, 2);
+  ctx.restore();
+}
+
+function makeEnvironment() {
+  const cv = document.createElement('canvas');
+  cv.width = 2048; cv.height = 1024;
+  const ctx = cv.getContext('2d');
+
+  const base = ctx.createLinearGradient(0, 0, 0, 1024);
+  base.addColorStop(0,   '#15161a');
+  base.addColorStop(0.5, '#0a0a0d');
+  base.addColorStop(1,   '#030304');
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, 2048, 1024);
+
+  // KEY — tall window softbox (vertical! → long vertical highlights on card)
+  ctx.save();
+  ctx.filter = 'blur(26px)';
+  const win = ctx.createLinearGradient(480, 0, 760, 0);
+  win.addColorStop(0, 'rgba(230,238,252,0)');
+  win.addColorStop(0.5, 'rgba(240,246,255,0.96)');
+  win.addColorStop(1, 'rgba(230,238,252,0)');
+  ctx.fillStyle = win;
+  ctx.fillRect(460, 110, 320, 620);
+  ctx.restore();
+  // hot core of the window
+  ctx.save();
+  ctx.filter = 'blur(12px)';
+  ctx.fillStyle = 'rgba(255,255,255,0.95)';
+  ctx.fillRect(560, 200, 120, 420);
+  ctx.restore();
+
+  // RIM — thin warm blade, right rear
+  ctx.save();
+  ctx.filter = 'blur(14px)';
+  const strip = ctx.createLinearGradient(1530, 0, 1610, 0);
+  strip.addColorStop(0, 'rgba(255,232,200,0)');
+  strip.addColorStop(0.5, 'rgba(255,236,206,0.95)');
+  strip.addColorStop(1, 'rgba(255,232,200,0)');
+  ctx.fillStyle = strip;
+  ctx.fillRect(1510, 140, 110, 660);
+  ctx.restore();
+
+  // cold sliver far left
+  softEllipse(ctx, 130, 430, 40, 150, 'rgba(190,210,240,A)', 0.55);
+
+  const tex = new THREE.CanvasTexture(cv);
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  tex.encoding = THREE.sRGBEncoding;
+
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  pmrem.compileEquirectangularShader();
+  const envMap = pmrem.fromEquirectangular(tex).texture;
+  pmrem.dispose();
+  tex.dispose();
+  return envMap;
+}
+
+scene.environment = makeEnvironment();
+
+/* ════════════════════════════════════════════════════════════════════
+   LIGHTS — window rig instead of a point.
+   Six weak directionals arranged on a rectangle = one soft area source.
+   The card's face never sees a point highlight again.
+   ════════════════════════════════════════════════════════════════════ */
+const windowRig = [];
+const RIG_CENTER = new THREE.Vector3(-3.0, 3.4, 3.0);
+const RIG_U = new THREE.Vector3(1.35, 0, -0.45);  // width axis
+const RIG_V = new THREE.Vector3(0, 1.05, 0.35);   // height axis
+const rigOffsets = [
+  [-1, -0.5], [0, -0.5], [1, -0.5],
+  [-1,  0.5], [0,  0.5], [1,  0.5],
+];
+for (const [u, v] of rigOffsets) {
+  const l = new THREE.DirectionalLight(0xdce8fa, 0.55);
+  l.position.copy(RIG_CENTER)
+    .addScaledVector(RIG_U, u)
+    .addScaledVector(RIG_V, v);
+  scene.add(l);
+  windowRig.push({ light: l, u, v });
+}
+
+const rimLight = new THREE.DirectionalLight(0xffe8d2, 1.5);
+rimLight.position.set(4.5, -1.8, -2);
+scene.add(rimLight);
+
+// sweep: narrow, grazing — touches only the polished edge
+const sweep = new THREE.SpotLight(0xffffff, 9, 22, Math.PI / 20, 0.95, 2);
+sweep.position.set(4.2, 1.2, 1.4);
+scene.add(sweep);
+scene.add(sweep.target);
+sweep.target.position.set(0, 0.12, 0);
+
+/* ════════════════════════════════════════════════════════════════════
+   HEIGHTMAP → NORMAL
+   ════════════════════════════════════════════════════════════════════ */
+function heightToNormal(src, strength = 2.2) {
+  const w = src.width, h = src.height;
+  const sd = src.getContext('2d').getImageData(0, 0, w, h).data;
+  const out = document.createElement('canvas');
+  out.width = w; out.height = h;
+  const octx = out.getContext('2d');
+  const oimg = octx.createImageData(w, h);
+  const od = oimg.data;
+
+  const H = (x, y) => {
+    x = Math.max(0, Math.min(w - 1, x));
+    y = Math.max(0, Math.min(h - 1, y));
+    return sd[(y * w + x) * 4] / 255;
+  };
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const dx = (H(x - 1, y) - H(x + 1, y)) * strength;
+      const dy = (H(x, y - 1) - H(x, y + 1)) * strength;
+      const len = Math.sqrt(dx * dx + dy * dy + 1);
+      const i = (y * w + x) * 4;
+      od[i]     = (dx / len * 0.5 + 0.5) * 255;
+      od[i + 1] = (dy / len * 0.5 + 0.5) * 255;
+      od[i + 2] = (1  / len * 0.5 + 0.5) * 255;
+      od[i + 3] = 255;
+    }
+  }
+  octx.putImageData(oimg, 0, 0);
+  return out;
+}
+
+const TW = 512, TH = 816;
+const SILVER = 'rgba(208,214,226,0.95)';
+const SILVER_DIM = 'rgba(196,202,214,0.78)';
+const NUMBER = '5412  7512  3412  4291';
+
+function spacedText(ctx, text, x, y, gap) {
+  let cx = x;
+  for (const ch of text) {
+    ctx.fillText(ch, cx, y);
+    cx += ctx.measureText(ch).width + gap;
+  }
+}
+
+// refined serif lockup — manual tracking, slight condensation
+function drawClaudeWordmark(ctx, x, y, fill) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(0.97, 1);
+  ctx.font = 'normal 38px Georgia, "Times New Roman", serif';
+  ctx.fillStyle = fill;
+  spacedText(ctx, 'Claude', 0, 0, -0.5);
+  ctx.restore();
+}
+
+/* ════════════════════════════════════════════════════════════════════
+   FRONT SKIN — full opaque face: color + normal + roughness.
+   Digits: embossed black. Darker ink, matte response, raised relief.
+   Diagonal micro-grid: visible only when light grazes. The discovery.
+   ════════════════════════════════════════════════════════════════════ */
+function makeFrontMaps() {
+  /* HEIGHT */
+  const hcv = document.createElement('canvas');
+  hcv.width = TW; hcv.height = TH;
+  const h = hcv.getContext('2d');
+  h.fillStyle = '#000';
+  h.fillRect(0, 0, TW, TH);
+
+  h.filter = 'blur(1.2px)';
+  drawClaude(h, 52, 50, 64, '#fff');
+
+  drawClaudeWordmark(h, 54, 728, '#fff');
+  h.font = '600 13px "Manrope", "Helvetica Neue", Arial, sans-serif';
+  spacedText(h, 'BLACK', 56, 756, 7);
+
+  h.font = '500 29px "SF Mono", Menlo, Consolas, monospace';
+  h.fillText(NUMBER, 54, 588);
+  h.font = '400 14px "SF Mono", Menlo, Consolas, monospace';
+  h.fillText('12 / 28', 54, 630);
+  h.fillText('A. KARIMOV', 54, 668);
+
+  /* COLOR — opaque skin with rounded corners clipped */
+  const ccv = document.createElement('canvas');
+  ccv.width = TW; ccv.height = TH;
+  const c = ccv.getContext('2d');
+
+  // clip to rounded rect — radius matches card geometry (RADIUS/CARD_H * TH ≈ 40px)
+  const cr = 40;
+  c.beginPath();
+  c.moveTo(cr, 0);
+  c.lineTo(TW - cr, 0); c.quadraticCurveTo(TW, 0, TW, cr);
+  c.lineTo(TW, TH - cr); c.quadraticCurveTo(TW, TH, TW - cr, TH);
+  c.lineTo(cr, TH); c.quadraticCurveTo(0, TH, 0, TH - cr);
+  c.lineTo(0, cr); c.quadraticCurveTo(0, 0, cr, 0);
+  c.closePath();
+  c.clip();
+
+  c.fillStyle = '#0e0f14';
+  c.fillRect(0, 0, TW, TH);
+
+  // embossed black: digits darker than the substrate
+  c.font = '500 29px "SF Mono", Menlo, Consolas, monospace';
+  c.fillStyle = '#060709';
+  c.fillText(NUMBER, 54, 588);
+  c.font = '400 14px "SF Mono", Menlo, Consolas, monospace';
+  c.fillText('12 / 28', 54, 630);
+  c.fillText('A. KARIMOV', 54, 668);
+
+  drawClaude(c, 52, 50, 64, SILVER);
+  drawClaudeWordmark(c, 54, 728, SILVER);
+  c.font = '600 13px "Manrope", "Helvetica Neue", Arial, sans-serif';
+  c.fillStyle = SILVER_DIM;
+  spacedText(c, 'BLACK', 56, 756, 7);
+
+  /* ROUGHNESS — the material storytelling layer
+     base #3d ≈ 0.24 · brushing variance · digits matte #6e ≈ 0.43
+     diagonal grid +rough whisper */
+  const rcv = document.createElement('canvas');
+  rcv.width = TW; rcv.height = TH;
+  const r = rcv.getContext('2d');
+  r.fillStyle = '#3d3d3d';
+  r.fillRect(0, 0, TW, TH);
+
+  // horizontal brushing
+  for (let i = 0; i < 2400; i++) {
+    const y = Math.random() * TH;
+    const x = Math.random() * TW;
+    const len = 60 + Math.random() * 260;
+    const v = 44 + Math.floor(Math.random() * 36);
+    r.strokeStyle = `rgba(${v},${v},${v},0.22)`;
+    r.lineWidth = 0.6;
+    r.beginPath();
+    r.moveTo(x, y);
+    r.lineTo(x + len, y + (Math.random() - 0.5) * 1.5);
+    r.stroke();
+  }
+
+  // diagonal micro-grid — 45°, whisper-level
+  r.save();
+  r.translate(TW / 2, TH / 2);
+  r.rotate(Math.PI / 4);
+  r.strokeStyle = 'rgba(78,78,78,0.30)';
+  r.lineWidth = 0.7;
+  for (let d = -900; d < 900; d += 18) {
+    r.beginPath();
+    r.moveTo(d, -900);
+    r.lineTo(d, 900);
+    r.stroke();
+  }
+  r.restore();
+
+  // digits — matte: engraved areas scatter light
+  r.filter = 'blur(0.8px)';
+  r.font = '500 29px "SF Mono", Menlo, Consolas, monospace';
+  r.fillStyle = '#6e6e6e';
+  r.fillText(NUMBER, 54, 588);
+  r.font = '400 14px "SF Mono", Menlo, Consolas, monospace';
+  r.fillText('12 / 28', 54, 630);
+  r.fillText('A. KARIMOV', 54, 668);
+  r.filter = 'none';
+
+  // micro scratches
+  for (let i = 0; i < 14; i++) {
+    const x = Math.random() * TW, y = Math.random() * TH;
+    const a = Math.random() * Math.PI;
+    const len = 25 + Math.random() * 90;
+    r.strokeStyle = 'rgba(30,30,30,0.5)';
+    r.lineWidth = 0.7;
+    r.beginPath();
+    r.moveTo(x, y);
+    r.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len);
+    r.stroke();
+  }
+
+  return {
+    color: new THREE.CanvasTexture(ccv),
+    normal: new THREE.CanvasTexture(heightToNormal(hcv, 2.6)),
+    rough: new THREE.CanvasTexture(rcv),
+  };
+}
+
+/* ── BACK SKIN ──────────────────────────────────────────────────────── */
+function makeBackMaps() {
+  const hcv = document.createElement('canvas');
+  hcv.width = TW; hcv.height = TH;
+  const h = hcv.getContext('2d');
+  h.fillStyle = '#000';
+  h.fillRect(0, 0, TW, TH);
+  h.filter = 'blur(1px)';
+  h.fillStyle = '#777';
+  h.fillRect(0, 88, TW, 94);
+  h.filter = 'blur(1.2px)';
+  drawClaude(h, 224, 690, 56, '#fff');
+
+  const ccv = document.createElement('canvas');
+  ccv.width = TW; ccv.height = TH;
+  const c = ccv.getContext('2d');
+
+  const cr = 40;
+  c.beginPath();
+  c.moveTo(cr, 0);
+  c.lineTo(TW - cr, 0); c.quadraticCurveTo(TW, 0, TW, cr);
+  c.lineTo(TW, TH - cr); c.quadraticCurveTo(TW, TH, TW - cr, TH);
+  c.lineTo(cr, TH); c.quadraticCurveTo(0, TH, 0, TH - cr);
+  c.lineTo(0, cr); c.quadraticCurveTo(0, 0, cr, 0);
+  c.closePath();
+  c.clip();
+
+  c.fillStyle = '#0e0f14';
+  c.fillRect(0, 0, TW, TH);
+
+  c.fillStyle = '#07080b';
+  c.fillRect(0, 88, TW, 94);
+
+  c.fillStyle = 'rgba(192,196,206,0.18)';
+  c.fillRect(54, 282, 300, 54);
+  c.font = '400 14px "SF Mono", Menlo, monospace';
+  c.fillStyle = 'rgba(222,226,234,0.62)';
+  c.fillText('CVC 309', 398, 318);
+
+  c.font = 'italic 21px Georgia, serif';
+  c.fillStyle = 'rgba(214,220,230,0.34)';
+  const inv = 'By invitation only.';
+  c.fillText(inv, (TW - c.measureText(inv).width) / 2, 520);
+
+  drawClaude(c, 224, 690, 56, 'rgba(204,210,222,0.7)');
+  c.font = '400 11px "Manrope", sans-serif';
+  c.fillStyle = 'rgba(190,196,208,0.30)';
+  const url = 'claude.ai/black';
+  c.fillText(url, (TW - c.measureText(url).width) / 2, 782);
+
+  const rcv = document.createElement('canvas');
+  rcv.width = TW; rcv.height = TH;
+  const r = rcv.getContext('2d');
+  r.fillStyle = '#424242';
+  r.fillRect(0, 0, TW, TH);
+  // magstripe glossier
+  r.fillStyle = '#1e1e1e';
+  r.fillRect(0, 88, TW, 94);
+  // signature strip rough
+  r.fillStyle = '#787878';
+  r.fillRect(54, 282, 300, 54);
+  for (let i = 0; i < 1600; i++) {
+    const y = Math.random() * TH;
+    const x = Math.random() * TW;
+    const len = 60 + Math.random() * 220;
+    const v = 48 + Math.floor(Math.random() * 34);
+    r.strokeStyle = `rgba(${v},${v},${v},0.20)`;
+    r.lineWidth = 0.6;
+    r.beginPath();
+    r.moveTo(x, y);
+    r.lineTo(x + len, y);
+    r.stroke();
+  }
+
+  return {
+    color: new THREE.CanvasTexture(ccv),
+    normal: new THREE.CanvasTexture(heightToNormal(hcv, 2.2)),
+    rough: new THREE.CanvasTexture(rcv),
+  };
+}
+
+/* ════════════════════════════════════════════════════════════════════
+   CARD — real-card thinness. 0.8mm scale-true.
+   ════════════════════════════════════════════════════════════════════ */
+const CARD_W = 1.08, CARD_H = 1.72, CARD_D = 0.010, RADIUS = 0.085;
+const BEVEL_THICKNESS = 0.003;
+const FACE_OFFSET = CARD_D / 2 + BEVEL_THICKNESS + 0.0002;
+const BASE_Y = 0.12;
+const FLOOR_Y = -1.45;
+
+function roundedCardShape(width = CARD_W, height = CARD_H, radius = RADIUS) {
+  const s = new THREE.Shape();
+  const x = -width / 2, y = -height / 2, w = width, h = height, r = radius;
+  s.moveTo(x + r, y);
+  s.lineTo(x + w - r, y);  s.quadraticCurveTo(x + w, y, x + w, y + r);
+  s.lineTo(x + w, y + h - r); s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  s.lineTo(x + r, y + h);  s.quadraticCurveTo(x, y + h, x, y + h - r);
+  s.lineTo(x, y + r);      s.quadraticCurveTo(x, y, x + r, y);
+  s.closePath();
+  return s;
+}
+
+function roundedCardGeometry() {
+  const s = roundedCardShape();
+  const geo = new THREE.ExtrudeGeometry(s, {
+    depth: CARD_D,
+    bevelEnabled: true,
+    bevelThickness: BEVEL_THICKNESS,
+    bevelSize: 0.004,
+    bevelSegments: 4,
+    steps: 1,
+  });
+  geo.center();
+  return geo;
+}
+
+// A true rounded face for the texture overlays. Unlike PlaneGeometry, this has
+// no rectangular corner vertices that can poke beyond the card silhouette.
+// Rebuilding normalized UVs keeps the artwork at its original scale.
+function roundedFaceGeometry() {
+  const geo = new THREE.ShapeGeometry(roundedCardShape(), 12);
+  const pos = geo.attributes.position;
+  const uv = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    uv[i * 2] = pos.getX(i) / CARD_W + 0.5;
+    uv[i * 2 + 1] = pos.getY(i) / CARD_H + 0.5;
+  }
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  return geo;
+}
+
+/* iridescence — the whole card breathes blue→violet at extreme angles */
+function addIridescence(mat, strength = 0.16) {
+  mat.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <emissivemap_fragment>',
+      `#include <emissivemap_fragment>
+      {
+        float irNdv = abs(dot(normalize(vNormal), normalize(vViewPosition)));
+        float irF = pow(1.0 - irNdv, 3.0);
+        vec3 irTint = mix(vec3(0.10, 0.16, 0.34), vec3(0.26, 0.10, 0.34), smoothstep(0.2, 0.9, irF));
+        totalEmissiveRadiance += irTint * irF * ${strength.toFixed(3)};
+      }`
+    );
+  };
+}
+
+const frontMaps = makeFrontMaps();
+const faceMat = new THREE.MeshPhysicalMaterial({
+  map: frontMaps.color,
+  normalMap: frontMaps.normal,
+  normalScale: new THREE.Vector2(1.2, 1.2),
+  roughnessMap: frontMaps.rough,
+  roughness: 1.0,
+  metalness: 0.96,
+  clearcoat: 1.0,
+  clearcoatRoughness: 0.10,
+  envMapIntensity: 2.6,
+});
+addIridescence(faceMat);
+
+const backMaps = makeBackMaps();
+const backFaceMat = new THREE.MeshPhysicalMaterial({
+  map: backMaps.color,
+  normalMap: backMaps.normal,
+  roughnessMap: backMaps.rough,
+  roughness: 1.0,
+  metalness: 0.96,
+  clearcoat: 1.0,
+  clearcoatRoughness: 0.10,
+  envMapIntensity: 2.6,
+});
+addIridescence(backFaceMat, 0.12);
+
+const edgeMat = new THREE.MeshPhysicalMaterial({
+  color: 0x15171e,
+  metalness: 1.0,
+  roughness: 0.06,
+  clearcoat: 1.0,
+  clearcoatRoughness: 0.04,
+  envMapIntensity: 3.2,
+});
+
+const cardGroup = new THREE.Group();
+cardGroup.position.y = BASE_Y;
+scene.add(cardGroup);
+
+const card = new THREE.Mesh(roundedCardGeometry(), [faceMat, edgeMat]);
+cardGroup.add(card);
+
+// front overlay — alphaTest clips transparent corners, fits inside bevel
+const frontOverlayMat = new THREE.MeshPhysicalMaterial({
+  map: frontMaps.color,
+  normalMap: frontMaps.normal,
+  normalScale: new THREE.Vector2(1.2, 1.2),
+  roughnessMap: frontMaps.rough,
+  roughness: 1.0,
+  metalness: 0.95,
+  clearcoat: 1.0,
+  clearcoatRoughness: 0.10,
+  envMapIntensity: 2.6,
+  transparent: true,
+  alphaTest: 0.01,
+  depthWrite: false,
+});
+addIridescence(frontOverlayMat);
+const faceOverlayGeometry = roundedFaceGeometry();
+const front = new THREE.Mesh(faceOverlayGeometry, frontOverlayMat);
+front.position.z = FACE_OFFSET;
+cardGroup.add(front);
+
+// back overlay
+const backOverlayMat = new THREE.MeshPhysicalMaterial({
+  map: backMaps.color,
+  normalMap: backMaps.normal,
+  roughnessMap: backMaps.rough,
+  roughness: 1.0,
+  metalness: 0.95,
+  clearcoat: 1.0,
+  clearcoatRoughness: 0.10,
+  envMapIntensity: 2.6,
+  transparent: true,
+  alphaTest: 0.01,
+  depthWrite: false,
+});
+addIridescence(backOverlayMat, 0.12);
+const back = new THREE.Mesh(faceOverlayGeometry, backOverlayMat);
+back.position.z = -FACE_OFFSET;
+back.rotation.y = Math.PI;
+cardGroup.add(back);
+
+/* ── holographic seal ──────────────────────────────────────────────── */
+const holoMat = new THREE.ShaderMaterial({
+  transparent: true,
+  depthWrite: false,
+  depthTest: false,
+  uniforms: { uTime: { value: 0 } },
+  vertexShader: `
+    varying vec2 vUv;
+    varying vec3 vNormalW;
+    varying vec3 vViewW;
+    void main() {
+      vUv = uv;
+      vec4 wp = modelMatrix * vec4(position, 1.0);
+      vNormalW = normalize(mat3(modelMatrix) * normal);
+      vViewW = normalize(cameraPosition - wp.xyz);
+      gl_Position = projectionMatrix * viewMatrix * wp;
+    }
+  `,
+  fragmentShader: `
+    varying vec2 vUv;
+    varying vec3 vNormalW;
+    varying vec3 vViewW;
+    uniform float uTime;
+    void main() {
+      vec2 c = vUv - 0.5;
+      float d = length(c);
+      if (d > 0.5) discard;
+      float fres = pow(1.0 - abs(dot(normalize(vNormalW), normalize(vViewW))), 1.5);
+      float phase = fres * 4.2 + vUv.x * 2.0 + vUv.y * 1.2 + uTime * 0.10;
+      vec3 spectrum = 0.5 + 0.5 * cos(6.28318 * (phase + vec3(0.0, 0.33, 0.67)));
+      vec3 col = mix(vec3(0.72, 0.74, 0.78), spectrum, clamp(fres * 1.6, 0.0, 0.85));
+      col *= 0.92 + 0.08 * sin(d * 260.0 + atan(c.y, c.x) * 3.0);
+      float edge = smoothstep(0.5, 0.44, d);
+      // Keep the seal continuously visible head-on. Fresnel still changes its
+      // colour and sheen, but no longer drives opacity from faint to bright.
+      float visibility = 0.44 + fres * 0.24;
+      gl_FragColor = vec4(col, edge * visibility);
+    }
+  `,
+});
+const holo = new THREE.Mesh(new THREE.CircleGeometry(0.082, 48), holoMat);
+holo.position.set(0.34, 0.63, FACE_OFFSET + 0.001);
+holo.renderOrder = 4;
+cardGroup.add(holo);
+
+/* ════════════════════════════════════════════════════════════════════
+   GROUND — light smear, not a mirror copy.
+   Reflection as luxury photography does it: a soft pool of light.
+   ════════════════════════════════════════════════════════════════════ */
+function makeSmearTexture() {
+  const cv = document.createElement('canvas');
+  cv.width = 256; cv.height = 512;
+  const ctx = cv.getContext('2d');
+  ctx.clearRect(0, 0, 256, 512);
+
+  // blurred card silhouette
+  ctx.save();
+  ctx.filter = 'blur(34px)';
+  const g = ctx.createLinearGradient(0, 0, 0, 512);
+  g.addColorStop(0, 'rgba(176,186,202,0.85)');
+  g.addColorStop(0.45, 'rgba(140,150,168,0.35)');
+  g.addColorStop(1, 'rgba(120,130,148,0)');
+  ctx.fillStyle = g;
+  // rounded rect tapering down
+  ctx.beginPath();
+  ctx.moveTo(70, 10);
+  ctx.lineTo(186, 10);
+  ctx.quadraticCurveTo(206, 10, 204, 50);
+  ctx.lineTo(190, 420);
+  ctx.quadraticCurveTo(188, 460, 168, 460);
+  ctx.lineTo(88, 460);
+  ctx.quadraticCurveTo(68, 460, 66, 420);
+  ctx.lineTo(52, 50);
+  ctx.quadraticCurveTo(50, 10, 70, 10);
+  ctx.fill();
+  ctx.restore();
+
+  return new THREE.CanvasTexture(cv);
+}
+
+const smear = new THREE.Mesh(
+  new THREE.PlaneGeometry(1.35, 2.0),
+  new THREE.MeshBasicMaterial({
+    map: makeSmearTexture(),
+    transparent: true,
+    opacity: 0.26,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  })
+);
+smear.position.set(0, FLOOR_Y - 1.02, 0);
+scene.add(smear);
+
+function makeShadowTexture() {
+  const cv = document.createElement('canvas');
+  cv.width = 256; cv.height = 128;
+  const ctx = cv.getContext('2d');
+  const g = ctx.createRadialGradient(128, 64, 0, 128, 64, 120);
+  g.addColorStop(0, 'rgba(0,0,0,0.62)');
+  g.addColorStop(0.55, 'rgba(0,0,0,0.22)');
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g;
+  ctx.save();
+  ctx.translate(128, 64);
+  ctx.scale(1, 0.5);
+  ctx.translate(-128, -64);
+  ctx.fillRect(0, 0, 256, 128);
+  ctx.restore();
+  return new THREE.CanvasTexture(cv);
+}
+
+const shadow = new THREE.Mesh(
+  new THREE.PlaneGeometry(2.6, 1.5),
+  new THREE.MeshBasicMaterial({ map: makeShadowTexture(), transparent: true, depthWrite: false })
+);
+shadow.rotation.x = -Math.PI / 2;
+shadow.position.y = FLOOR_Y + 0.005;
+scene.add(shadow);
+
+function makeScrimTexture() {
+  const cv = document.createElement('canvas');
+  cv.width = 16; cv.height = 256;
+  const ctx = cv.getContext('2d');
+  const g = ctx.createLinearGradient(0, 0, 0, 256);
+  g.addColorStop(0, 'rgba(210,204,192,0)');
+  g.addColorStop(0.5, 'rgba(195,188,175,0.65)');
+  g.addColorStop(1, 'rgba(175,168,155,0.96)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 16, 256);
+  return new THREE.CanvasTexture(cv);
+}
+
+const scrim = new THREE.Mesh(
+  new THREE.PlaneGeometry(46, 7),
+  new THREE.MeshBasicMaterial({ map: makeScrimTexture(), transparent: true, depthWrite: false })
+);
+scrim.position.set(0, FLOOR_Y - 3.5, 1.2);
+scrim.renderOrder = 5;
+scene.add(scrim);
+
+/* ════════════════════════════════════════════════════════════════════
+   DUST
+   ════════════════════════════════════════════════════════════════════ */
+function makeDust() {
+  const N = 90;
+  const pos = new Float32Array(N * 3);
+  const seed = [];
+  for (let i = 0; i < N; i++) {
+    pos[i * 3]     = (Math.random() - 0.5) * 6;
+    pos[i * 3 + 1] = (Math.random() - 0.5) * 4.5;
+    pos[i * 3 + 2] = (Math.random() - 0.5) * 3 + 0.5;
+    seed.push(Math.random() * 100);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+
+  const cv = document.createElement('canvas');
+  cv.width = 64; cv.height = 64;
+  const ctx = cv.getContext('2d');
+  const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.4, 'rgba(255,255,255,0.35)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+
+  const mat = new THREE.PointsMaterial({
+    size: 0.016,
+    map: new THREE.CanvasTexture(cv),
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    sizeAttenuation: true,
+  });
+  const pts = new THREE.Points(geo, mat);
+  pts.renderOrder = 10;
+  pts.userData.seed = seed;
+  scene.add(pts);
+  return pts;
+}
+const dust = makeDust();
+
+/* ════════════════════════════════════════════════════════════════════
+   POST — bloom + composite with DoF, CA, motion smear, vignette, grain
+   ════════════════════════════════════════════════════════════════════ */
+function makeSceneRT(w, h) {
+  let rt;
+  if (renderer.capabilities.isWebGL2 && THREE.WebGLMultisampleRenderTarget) {
+    rt = new THREE.WebGLMultisampleRenderTarget(w, h);
+    rt.samples = 4;
+  } else {
+    rt = new THREE.WebGLRenderTarget(w, h);
+  }
+  rt.texture.encoding = THREE.sRGBEncoding;
+  rt.texture.minFilter = THREE.LinearFilter;
+  rt.texture.magFilter = THREE.LinearFilter;
+  return rt;
+}
+function makePlainRT(w, h) {
+  const rt = new THREE.WebGLRenderTarget(w, h);
+  rt.texture.encoding = THREE.sRGBEncoding;
+  rt.texture.minFilter = THREE.LinearFilter;
+  rt.texture.magFilter = THREE.LinearFilter;
+  return rt;
+}
+
+let W = window.innerWidth * DPR, H = window.innerHeight * DPR;
+let rtScene = makeSceneRT(W, H);
+let rtBloom = makePlainRT(Math.floor(W / 4), Math.floor(H / 4));
+
+const postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+const quadGeo = new THREE.PlaneGeometry(2, 2);
+
+const bloomMat = new THREE.ShaderMaterial({
+  uniforms: {
+    tScene: { value: rtScene.texture },
+    uTexel: { value: new THREE.Vector2(4 / W, 4 / H) },
+  },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy,0.,1.);} `,
+  fragmentShader: `
+    varying vec2 vUv;
+    uniform sampler2D tScene;
+    uniform vec2 uTexel;
+    vec3 bp(vec2 uv){ return max(texture2D(tScene, uv).rgb - 0.62, 0.0); }
+    void main(){
+      vec3 a = vec3(0.0);
+      a += bp(vUv) * 0.20;
+      a += bp(vUv + uTexel * vec2( 1.5,  0.5)) * 0.10;
+      a += bp(vUv + uTexel * vec2(-1.5, -0.5)) * 0.10;
+      a += bp(vUv + uTexel * vec2( 0.5, -1.5)) * 0.10;
+      a += bp(vUv + uTexel * vec2(-0.5,  1.5)) * 0.10;
+      a += bp(vUv + uTexel * vec2( 3.0,  1.0)) * 0.075;
+      a += bp(vUv + uTexel * vec2(-3.0, -1.0)) * 0.075;
+      a += bp(vUv + uTexel * vec2( 1.0, -3.0)) * 0.075;
+      a += bp(vUv + uTexel * vec2(-1.0,  3.0)) * 0.075;
+      a += bp(vUv + uTexel * vec2( 5.0,  0.0)) * 0.05;
+      a += bp(vUv + uTexel * vec2(-5.0,  0.0)) * 0.05;
+      a += bp(vUv + uTexel * vec2( 0.0,  5.0)) * 0.04;
+      a += bp(vUv + uTexel * vec2( 0.0, -5.0)) * 0.04;
+      gl_FragColor = vec4(a, 1.0);
+    }
+  `,
+});
+const bloomScene = new THREE.Scene();
+bloomScene.add(new THREE.Mesh(quadGeo, bloomMat));
+
+const finalMat = new THREE.ShaderMaterial({
+  uniforms: {
+    tScene: { value: rtScene.texture },
+    tBloom: { value: rtBloom.texture },
+    uTime: { value: 0 },
+    uRes: { value: new THREE.Vector2(W, H) },
+    uAspect: { value: W / H },
+  },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy,0.,1.);} `,
+  fragmentShader: `
+    varying vec2 vUv;
+    uniform sampler2D tScene;
+    uniform sampler2D tBloom;
+    uniform float uTime;
+    uniform vec2 uRes;
+    uniform float uAspect;
+
+    float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+
+    void main(){
+      vec2 uv = vUv;
+      vec2 c = uv - 0.5;
+      float r2 = dot(c, c);
+
+      // DoF — radial disc blur
+      float ef = smoothstep(0.28, 0.92, length(c * vec2(uAspect, 1.0)) * 1.15);
+      float rad = ef * 6.0;
+      vec2 px = rad / uRes;
+
+      vec3 col = texture2D(tScene, uv).rgb;
+      col += texture2D(tScene, uv + px * vec2( 1.0,  0.0)).rgb;
+      col += texture2D(tScene, uv + px * vec2(-1.0,  0.0)).rgb;
+      col += texture2D(tScene, uv + px * vec2( 0.0,  1.0)).rgb;
+      col += texture2D(tScene, uv + px * vec2( 0.0, -1.0)).rgb;
+      col += texture2D(tScene, uv + px * vec2( 0.7,  0.7)).rgb;
+      col += texture2D(tScene, uv + px * vec2(-0.7,  0.7)).rgb;
+      col += texture2D(tScene, uv + px * vec2( 0.7, -0.7)).rgb;
+      col += texture2D(tScene, uv + px * vec2(-0.7, -0.7)).rgb;
+      col /= 9.0;
+
+      // chromatic fringing
+      float ca = 0.014 * r2;
+      float fr = texture2D(tScene, uv + c * ca).r;
+      float fb = texture2D(tScene, uv - c * ca).b;
+      col.r = mix(col.r, fr, 0.55 * ef + 0.15);
+      col.b = mix(col.b, fb, 0.55 * ef + 0.15);
+
+      // bloom
+      col += texture2D(tBloom, uv).rgb * 0.55;
+
+      // vignette
+      float vig = smoothstep(1.08, 0.30, length(c * vec2(1.15, 1.0) + vec2(0.045, -0.02)) * 1.32);
+      col *= mix(0.66, 1.0, vig);
+
+      // grain
+      float g = hash(uv * uRes * 0.5 + fract(uTime) * vec2(37.0, 17.0)) * 2.0 - 1.0;
+      col += g * 0.015;
+
+      // filmic lift
+      col = col * 0.985 + 0.0045;
+
+      gl_FragColor = vec4(col, 1.0);
+    }
+  `,
+});
+const finalScene = new THREE.Scene();
+finalScene.add(new THREE.Mesh(quadGeo, finalMat));
+
+/* ════════════════════════════════════════════════════════════════════
+   INTERACTION
+   ════════════════════════════════════════════════════════════════════ */
+let isDragging = false;
+let prev = { x: 0, y: 0 };
+let vel = { x: 0, y: 0 };
+// hero pose: face + edge both visible — luxury photography angle
+let target = { x: 0.26, y: -0.35 };
+let current = { x: 0.26, y: -0.35 };
+let pointer = { x: 0, y: 0 };
+let camZ = 5.3;
+
+const hint = document.getElementById('hint');
+const titleEl = document.getElementById('title');
+
+function onDown(x, y) {
+  isDragging = true;
+  prev = { x, y };
+  document.body.classList.add('dragging');
+  hint.classList.remove('on');
+  hint.classList.add('off');
+}
+function onMove(x, y) {
+  pointer.x = (x / window.innerWidth) * 2 - 1;
+  pointer.y = (y / window.innerHeight) * 2 - 1;
+  if (!isDragging) return;
+  const dx = x - prev.x, dy = y - prev.y;
+  vel.y = dx * 0.011;
+  vel.x = dy * 0.011;
+  target.y += vel.y;
+  target.x += vel.x;
+  prev = { x, y };
+}
+function onUp() {
+  isDragging = false;
+  document.body.classList.remove('dragging');
+}
+
+canvas.addEventListener('mousedown', e => onDown(e.clientX, e.clientY));
+window.addEventListener('mousemove', e => onMove(e.clientX, e.clientY));
+window.addEventListener('mouseup', onUp);
+canvas.addEventListener('touchstart', e => onDown(e.touches[0].clientX, e.touches[0].clientY), { passive: true });
+window.addEventListener('touchmove', e => onMove(e.touches[0].clientX, e.touches[0].clientY), { passive: true });
+window.addEventListener('touchend', onUp);
+
+function flip() {
+  const flips = Math.round(target.y / Math.PI);
+  target.y = (flips + 1) * Math.PI - 0.35;
+  vel.y = 0;
+}
+canvas.addEventListener('dblclick', flip);
+
+let lastTap = 0;
+canvas.addEventListener('touchend', () => {
+  const now = Date.now();
+  if (now - lastTap < 300) flip();
+  lastTap = now;
+});
+
+canvas.addEventListener('wheel', e => {
+  camZ = Math.max(2.6, Math.min(8.0, camZ + e.deltaY * 0.004));
+}, { passive: true });
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  W = window.innerWidth * DPR; H = window.innerHeight * DPR;
+  rtScene.dispose(); rtBloom.dispose();
+  rtScene = makeSceneRT(W, H);
+  rtBloom = makePlainRT(Math.floor(W / 4), Math.floor(H / 4));
+  bloomMat.uniforms.tScene.value = rtScene.texture;
+  bloomMat.uniforms.uTexel.value.set(4 / W, 4 / H);
+  finalMat.uniforms.tScene.value = rtScene.texture;
+  finalMat.uniforms.tBloom.value = rtBloom.texture;
+  finalMat.uniforms.uRes.value.set(W, H);
+  finalMat.uniforms.uAspect.value = W / H;
+});
+
+/* ════════════════════════════════════════════════════════════════════
+   INTRO
+   ════════════════════════════════════════════════════════════════════ */
+const INTRO_MS = 2600;
+const t0 = performance.now();
+const easeOut = x => 1 - Math.pow(1 - x, 3);
+
+setTimeout(() => titleEl.classList.add('on'), 1400);
+setTimeout(() => hint.classList.add('on'), 3200);
+setTimeout(() => { if (!hint.classList.contains('off')) { hint.classList.remove('on'); hint.classList.add('off'); } }, 9000);
+
+/* ════════════════════════════════════════════════════════════════════
+   FRAME LOOP
+   ════════════════════════════════════════════════════════════════════ */
+const clock = new THREE.Clock();
+
+function animate() {
+  requestAnimationFrame(animate);
+  const t = clock.getElapsedTime();
+
+  const k = Math.min(1, (performance.now() - t0) / INTRO_MS);
+  const e = easeOut(k);
+
+  renderer.toneMappingExposure = 0.02 + 1.16 * e;
+  dust.material.opacity = 0.45 * e;
+
+  if (!isDragging) {
+    vel.x *= 0.93;
+    vel.y *= 0.93;
+    target.x += vel.x;
+    target.y += vel.y;
+
+    const idleX = Math.sin(t * 0.32) * 0.038 + pointer.y * 0.07;
+    const idleY = Math.cos(t * 0.26) * 0.052 + pointer.x * 0.09;
+
+    current.x += (target.x + idleX - current.x) * 0.055;
+    current.y += (target.y + idleY - current.y) * 0.055;
+  } else {
+    current.x += (target.x - current.x) * 0.3;
+    current.y += (target.y - current.y) * 0.3;
+  }
+
+  const introSpin = (1 - e) * 2.6;
+  const introDrop = (1 - e) * -0.7;
+  const introScale = 0.94 + 0.06 * e;
+
+  cardGroup.rotation.x = current.x;
+  cardGroup.rotation.y = current.y + introSpin;
+  cardGroup.rotation.z = 0.045 + Math.sin(t * 0.38) * 0.008;
+  cardGroup.position.y = BASE_Y + introDrop + Math.sin(t * 0.5) * 0.018;
+  cardGroup.scale.setScalar(introScale);
+
+  // smear reflection: narrows when card turns edge-on, breathes with float
+  const facing = Math.abs(Math.cos(cardGroup.rotation.y));
+  smear.scale.x = 0.35 + 0.65 * facing;
+  smear.material.opacity = (0.16 + 0.14 * facing) * e;
+
+  const lift = cardGroup.position.y - BASE_Y;
+  shadow.material.opacity = (0.9 - lift * 1.6) * e;
+  shadow.scale.setScalar(1 + lift * 0.35);
+
+  // window rig follows the hand — an area light you can steer
+  const cx = -3.0 + pointer.x * 2.2 + Math.sin(t * 0.13) * 0.5;
+  const cy = 3.4 - pointer.y * 1.6 + Math.cos(t * 0.11) * 0.3;
+  for (const { light, u, v } of windowRig) {
+    light.position.set(
+      cx + RIG_U.x * u + RIG_V.x * v,
+      cy + RIG_U.y * u + RIG_V.y * v,
+      3.0 + RIG_U.z * u + RIG_V.z * v
+    );
+  }
+
+  // sweep grazes the edge from the side
+  sweep.position.x = 4.2 + Math.sin(t * 0.2) * 0.4;
+  sweep.position.y = 1.2 + pointer.y * -0.8;
+
+  camera.position.x = Math.sin(t * 0.14) * 0.06 + pointer.x * 0.05;
+  camera.position.y = Math.cos(t * 0.11) * 0.04 - pointer.y * 0.04;
+  camera.position.z += (camZ - camera.position.z) * 0.07;
+  camera.lookAt(0, 0.05, 0);
+
+  const dp = dust.geometry.attributes.position;
+  const seeds = dust.userData.seed;
+  for (let i = 0; i < dp.count; i++) {
+    let y = dp.getY(i) + 0.0009;
+    let x = dp.getX(i) + Math.sin(t * 0.4 + seeds[i]) * 0.0005;
+    if (y > 2.4) y = -2.4;
+    dp.setY(i, y);
+    dp.setX(i, x);
+  }
+  dp.needsUpdate = true;
+
+  holoMat.uniforms.uTime.value = t;
+  finalMat.uniforms.uTime.value = t;
+
+  renderer.setRenderTarget(rtScene);
+  renderer.render(scene, camera);
+  renderer.setRenderTarget(rtBloom);
+  renderer.render(bloomScene, postCam);
+  renderer.setRenderTarget(null);
+  renderer.render(finalScene, postCam);
+}
+
+animate();
+</script>
+</body>
+</html>
